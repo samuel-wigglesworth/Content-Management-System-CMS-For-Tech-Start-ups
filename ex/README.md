@@ -76,13 +76,6 @@ Visit http://localhost:5000. Default admin account: `admin` / `admin123` (change
 .\deploy.ps1 -StackName startup-cms -Environment production -Region us-east-1
 ```
 
-### Linux / macOS (Bash)
-
-```bash
-chmod +x deploy.sh
-./deploy.sh --stack-name startup-cms --environment production --region us-east-1
-```
-
 ### Deployment options
 
 | Option | Description |
@@ -102,22 +95,3 @@ After deployment, log in at `http://<ALB-DNS>/login`:
 
 - Username: `admin`
 - Password: `admin123`
-
-Change these immediately after first login.
-
-## Security notes
-
-- The default template opens the ALB to `0.0.0.0/0`. Set the `AllowedCIDR` parameter to restrict access.
-- RDS is not publicly accessible; only EC2 instances can reach it.
-- S3 buckets block all public access. Media is served via CloudFront with an Origin Access Identity.
-- Change the default `SECRET_KEY` and admin password in production.
-
-## Cleanup
-
-To delete all resources:
-
-```bash
-aws cloudformation delete-stack --stack-name startup-cms --region us-east-1
-```
-
-S3 buckets are retained by default (DeletionPolicy: Retain) to avoid accidental data loss. Empty and delete them manually if needed.
