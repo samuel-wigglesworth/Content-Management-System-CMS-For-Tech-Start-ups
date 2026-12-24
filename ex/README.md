@@ -76,13 +76,6 @@ Visit http://localhost:5000. Default admin account: `admin` / `admin123` (change
 .\deploy.ps1 -StackName startup-cms -Environment production -Region us-east-1
 ```
 
-### Linux / macOS (Bash)
-
-```bash
-chmod +x deploy.sh
-./deploy.sh --stack-name startup-cms --environment production --region us-east-1
-```
-
 ### Deployment options
 
 | Option | Description |
