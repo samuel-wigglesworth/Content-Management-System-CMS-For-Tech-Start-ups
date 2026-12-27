@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}{% if page %}Edit{% else %}New{% endif %} Page{% endblock %}
+{% block content %}
+  <h2>{% if page %}Edit{% else %}New{% endif %} Page</h2>
+  <form method="post">
+    <div class="field">
+      <label>Title</label>
+      <input type="text" name="title" value="{{ values.title }}" required>
+    </div>
+    <div class="field">
+      <label>Slug</label>
+      <input type="text" name="slug" value="{{ values.slug }}" required>
+    </div>
+    <div class="field">
+      <label>Excerpt</label>
+      <input type="text" name="excerpt" value="{{ values.excerpt }}">
+    </div>
+    <div class="field">
+      <label>Content</label>
+      <textarea name="content" rows="12">{{ values.content }}</textarea>
+    </div>
+    <div class="field">
+      <label>Featured Media</label>
+      <select name="featured_image">
+        <option value="">None</option>
+        {% for m in media %}
+          <option value="{{ m.id }}" {{ 'selected' if values.featured_image == m.id|string else '' }}>{{ m.original_filename }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label>Status</label>
+      <select name="status">
+        <option value="draft" {{ 'selected' if values.status == 'draft' else '' }}>Draft</option>
+        <option value="published" {{ 'selected' if values.status == 'published' else '' }}>Published</option>
+      </select>
+    </div>
+    <button type="submit" class="btn btn-primary">{% if page %}Update{% else %}Create{% endif %}</button>
+    <a href="{{ url_for('list_pages') }}" class="btn">Cancel</a>
+  </form>
+{% endblock %}

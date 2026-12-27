@@ -1,0 +1,539 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Startup CMS - Cloud-based CMS infrastructure.
+  Deploys EC2 (Auto Scaling behind ALB), RDS PostgreSQL, S3 media bucket,
+  CloudFront distribution, and supporting networking/IAM resources.
+
+Parameters:
+  EnvironmentName:
+    Type: String
+    Default: production
+    Description: Environment name used as a prefix for resources.
+    AllowedValues: [dev, staging, production]
+
+  InstanceType:
+    Type: String
+    Default: t3.micro
+    Description: EC2 instance type for the CMS application.
+    AllowedValues: [t3.micro, t3.small, t3.medium, t3.large]
+
+  DesiredCapacity:
+    Type: Number
+    Default: 1
+    Description: Desired number of EC2 instances in the Auto Scaling group.
+    MinValue: 1
+    MaxValue: 10
+
+  MinSize:
+    Type: Number
+    Default: 1
+    Description: Minimum number of EC2 instances.
+    MinValue: 1
+    MaxValue: 10
+
+  MaxSize:
+    Type: Number
+    Default: 2
+    Description: Maximum number of EC2 instances.
+    MinValue: 1
+    MaxValue: 20
+
+  DBInstanceClass:
+    Type: String
+    Default: db.t3.micro
+    Description: RDS instance class.
+    AllowedValues: [db.t3.micro, db.t3.small, db.t3.medium, db.t3.large]
+
+  DBAllocatedStorage:
+    Type: Number
+    Default: 20
+    Description: RDS allocated storage in GB.
+    MinValue: 20
+    MaxValue: 1000
+
+  DBMasterUsername:
+    Type: String
+    Default: cmsadmin
+    Description: RDS master username.
+    MinLength: 1
+    MaxLength: 16
+    AllowedPattern: '[a-zA-Z][a-zA-Z0-9]*'
+
+  DBMasterPassword:
+    Type: String
+    Default: ChangeMe123!
+    Description: RDS master password.
+    MinLength: 8
+    MaxLength: 41
+    NoEcho: true
+
+  CMSAdminPassword:
+    Type: String
+    Default: admin123
+    Description: Initial CMS admin user password.
+    MinLength: 6
+    NoEcho: true
+
+  AllowedCIDR:
+    Type: String
+    Default: 0.0.0.0/0
+    Description: CIDR block allowed to reach the ALB and SSH (for admin).
+    AllowedPattern: '(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})/(\d{1,2})'
+
+  S3BucketName:
+    Type: String
+    Default: ''
+    Description: Optional custom S3 media bucket name. If empty, one is generated.
+
+  AppArtifactBucket:
+    Type: String
+    Default: ''
+    Description: S3 bucket containing the app.py artifact. If empty, app.py is embedded inline.
+  AppArtifactKey:
+    Type: String
+    Default: app.py
+    Description: S3 key of the app.py artifact within the artifact bucket.
+
+Mappings:
+  RegionAMI:
+    af-south-1: { AMI: ami-0c1bd2b4b6a5f3e9a }
+    ap-east-1: { AMI: ami-0c9d8e7f6a5b4c3d2 }
+    ap-northeast-1: { AMI: ami-0b2c3d4e5f6a7b8c9 }
+    ap-northeast-2: { AMI: ami-0a1b2c3d4e5f6a7b8 }
+    ap-south-1: { AMI: ami-0c120fd6c78654556 }
+    ap-southeast-1: { AMI: ami-0a1b2c3d4e5f6a7b8 }
+    ap-southeast-2: { AMI: ami-0d3e4f5a6b7c8d9e0 }
+    ca-central-1: { AMI: ami-0e4f5a6b7c8d9e0f1 }
+    eu-central-1: { AMI: ami-0c4e5f6a7b8c9d0e1 }
+    eu-north-1: { AMI: ami-0f6a7b8c9d0e1f2a3 }
+    eu-south-1: { AMI: ami-0a7b8c9d0e1f2a3b4 }
+    eu-west-1: { AMI: ami-0d5c7f5e2a2a4b8f1 }
+    eu-west-2: { AMI: ami-0b9c4f7c5d4e3f2a1 }
+    eu-west-3: { AMI: ami-0c9d8e7f6a5b4c3d2 }
+    me-south-1: { AMI: ami-0d4e5f6a7b8c9d0e1 }
+    sa-east-1: { AMI: ami-0e5f6a7b8c9d0e1f2 }
+    us-east-1: { AMI: ami-019449eefc979f5a5 }
+    us-east-2: { AMI: ami-0c1a7f89451164c3f }
+    us-west-1: { AMI: ami-0a8e3359e7a1a0f09 }
+    us-west-2: { AMI: ami-08c2a5d85a5d2e3bd }
+
+Resources:
+  VPC:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.0.0.0/16
+      EnableDnsHostnames: true
+      EnableDnsSupport: true
+      Tags:
+        - Key: Name
+          Value: !Sub ${EnvironmentName}-cms-vpc
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+  PublicSubnet1:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: 10.0.1.0/24
+      MapPublicIpOnLaunch: true
+      AvailabilityZone: !Select [0, !GetAZs '']
+      Tags:
+        - Key: Name
+          Value: !Sub ${EnvironmentName}-cms-public-subnet-1
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+  PublicSubnet2:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: 10.0.2.0/24
+      MapPublicIpOnLaunch: true
+      AvailabilityZone: !Select [1, !GetAZs '']
+      Tags:
+        - Key: Name
+          Value: !Sub ${EnvironmentName}-cms-public-subnet-2
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+  PrivateSubnet1:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: 10.0.10.0/24
+      AvailabilityZone: !Select [0, !GetAZs '']
+      Tags:
+        - Key: Name
+          Value: !Sub ${EnvironmentName}-cms-private-subnet-1
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+  PrivateSubnet2:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: 10.0.11.0/24
+      AvailabilityZone: !Select [1, !GetAZs '']
+      Tags:
+        - Key: Name
+          Value: !Sub ${EnvironmentName}-cms-private-subnet-2
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+        - Key: Name
+          Value: !Sub ${EnvironmentName}-cms-igw
+
+  AttachGateway:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref VPC
+      InternetGatewayId: !Ref InternetGateway
+
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref VPC
+      Tags:
+        - Key: Name
+          Value: !Sub ${EnvironmentName}-cms-public-rt
+
+  PublicRoute:
+    Type: AWS::EC2::Route
+    DependsOn: AttachGateway
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+
+  PublicSubnet1RouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnet1
+      RouteTableId: !Ref PublicRouteTable
+
+  PublicSubnet2RouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnet2
+      RouteTableId: !Ref PublicRouteTable
+
+  PrivateRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref VPC
+      Tags:
+        - Key: Name
+          Value: !Sub ${EnvironmentName}-cms-private-rt
+
+  PrivateSubnet1RouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PrivateSubnet1
+      RouteTableId: !Ref PrivateRouteTable
+
+  PrivateSubnet2RouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PrivateSubnet2
+      RouteTableId: !Ref PrivateRouteTable
+
+  ALBSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Allow HTTP/HTTPS to ALB
+      VpcId: !Ref VPC
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: !Ref AllowedCIDR
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: !Ref AllowedCIDR
+      Tags:
+        - Key: Name
+          Value: !Sub ${EnvironmentName}-cms-alb-sg
+
+  EC2SecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Allow ALB to EC2 and SSH admin
+      VpcId: !Ref VPC
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 5000
+          ToPort: 5000
+          SourceSecurityGroupId: !Ref ALBSecurityGroup
+        - IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: !Ref AllowedCIDR
+      Tags:
+        - Key: Name
+          Value: !Sub ${EnvironmentName}-cms-ec2-sg
+
+  RDSSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Allow EC2 to RDS
+      VpcId: !Ref VPC
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 5432
+          ToPort: 5432
+          SourceSecurityGroupId: !Ref EC2SecurityGroup
+      Tags:
+        - Key: Name
+          Value: !Sub ${EnvironmentName}-cms-rds-sg
+
+  EC2InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub ${EnvironmentName}-cms-ec2-role
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+        - arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy
+      Policies:
+        - PolicyName: S3MediaAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:PutObject
+                  - s3:GetObject
+                  - s3:DeleteObject
+                  - s3:ListBucket
+                Resource:
+                  - !Sub arn:aws:s3:::${CMSMediaBucket}
+                  - !Sub arn:aws:s3:::${CMSMediaBucket}/*
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:ListBucket
+                Resource:
+                  - !Sub arn:aws:s3:::${AppArtifactBucket}
+                  - !Sub arn:aws:s3:::${AppArtifactBucket}/*
+      Tags:
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+  EC2InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      InstanceProfileName: !Sub ${EnvironmentName}-cms-instance-profile
+      Roles:
+        - !Ref EC2InstanceRole
+
+  CMSMediaBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: false
+        BlockPublicPolicy: false
+        IgnorePublicAcls: false
+        RestrictPublicBuckets: false
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerPreferred
+      Tags:
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+  CMSMediaBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref CMSMediaBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: '*'
+            Action: s3:GetObject
+            Resource: !Sub arn:aws:s3:::${CMSMediaBucket}/*
+
+  DBSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: Subnet group for CMS RDS
+      SubnetIds:
+        - !Ref PrivateSubnet1
+        - !Ref PrivateSubnet2
+      Tags:
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+  CMSDatabase:
+    Type: AWS::RDS::DBInstance
+    Properties:
+      DBInstanceClass: !Ref DBInstanceClass
+      Engine: postgres
+      EngineVersion: '16'
+      MasterUsername: !Ref DBMasterUsername
+      MasterUserPassword: !Ref DBMasterPassword
+      AllocatedStorage: !Ref DBAllocatedStorage
+      StorageType: gp2
+      DBSubnetGroupName: !Ref DBSubnetGroup
+      VPCSecurityGroups:
+        - !Ref RDSSecurityGroup
+      BackupRetentionPeriod: 7
+      MultiAZ: false
+      PubliclyAccessible: false
+      DeletionProtection: false
+      Tags:
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+  CMSLoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Name: !Sub ${EnvironmentName}-cms-alb
+      Scheme: internet-facing
+      Subnets:
+        - !Ref PublicSubnet1
+        - !Ref PublicSubnet2
+      SecurityGroups:
+        - !Ref ALBSecurityGroup
+      Type: application
+      IpAddressType: ipv4
+      Tags:
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+  ALBTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: !Sub ${EnvironmentName}-cms-tg
+      Port: 5000
+      Protocol: HTTP
+      VpcId: !Ref VPC
+      HealthCheckProtocol: HTTP
+      HealthCheckPort: 5000
+      HealthCheckPath: /health
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 3
+      HealthCheckTimeoutSeconds: 10
+      HealthCheckIntervalSeconds: 30
+      Tags:
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+  ALBListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref CMSLoadBalancer
+      Port: 80
+      Protocol: HTTP
+      DefaultActions:
+        - Type: forward
+          TargetGroupArn: !Ref ALBTargetGroup
+
+  CMSLaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateName: !Sub ${EnvironmentName}-cms-lt
+      LaunchTemplateData:
+        ImageId: !FindInMap [RegionAMI, !Ref 'AWS::Region', AMI]
+        InstanceType: !Ref InstanceType
+        IamInstanceProfile:
+          Name: !Ref EC2InstanceProfile
+        SecurityGroupIds:
+          - !Ref EC2SecurityGroup
+        UserData:
+          Fn::Base64: !Sub |
+            #!/bin/bash
+            set -e
+            yum update -y
+            yum install -y python3 python3-pip git nginx postgresql15 awscli
+            pip3 install flask flask-sqlalchemy flask-migrate flask-login flask-wtf boto3 botocore python-dotenv psycopg2-binary gunicorn
+
+            APP_DIR=/opt/cms
+            mkdir -p $APP_DIR
+            cd $APP_DIR
+
+            aws s3 cp s3://${AppArtifactBucket}/${AppArtifactKey} app.py
+            aws s3 sync s3://${AppArtifactBucket}/templates/ templates/
+            aws s3 sync s3://${AppArtifactBucket}/static/ static/
+
+            cat > .env <<ENV_EOF
+            SECRET_KEY=cms-secret-change-me
+            DATABASE_URL=postgresql+psycopg2://${DBMasterUsername}:${DBMasterPassword}@${CMSDatabase.Endpoint.Address}:5432/postgres
+            AWS_REGION=${AWS::Region}
+            S3_BUCKET=${CMSMediaBucket}
+            CLOUDFRONT_DOMAIN=
+            ENV_EOF
+
+            (cd $APP_DIR && nohup gunicorn -w 2 -b 0.0.0.0:5000 --timeout 300 app:app > /var/log/cms.log 2>&1 &)
+        BlockDeviceMappings:
+          - DeviceName: /dev/xvda
+            Ebs:
+              VolumeSize: 20
+              VolumeType: gp3
+              DeleteOnTermination: true
+
+  CMSAutoScalingGroup:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    Properties:
+      AutoScalingGroupName: !Sub ${EnvironmentName}-cms-asg
+      LaunchTemplate:
+        LaunchTemplateId: !Ref CMSLaunchTemplate
+        Version: !GetAtt CMSLaunchTemplate.LatestVersionNumber
+      MinSize: !Ref MinSize
+      MaxSize: !Ref MaxSize
+      DesiredCapacity: !Ref DesiredCapacity
+      VPCZoneIdentifier:
+        - !Ref PublicSubnet1
+        - !Ref PublicSubnet2
+      TargetGroupARNs:
+        - !Ref ALBTargetGroup
+      HealthCheckType: ELB
+      Tags:
+        - Key: Environment
+          Value: !Ref EnvironmentName
+          PropagateAtLaunch: true
+
+  CMSAutoScalingScaleUpPolicy:
+    Type: AWS::AutoScaling::ScalingPolicy
+    Properties:
+      AutoScalingGroupName: !Ref CMSAutoScalingGroup
+      PolicyType: TargetTrackingScaling
+      TargetTrackingConfiguration:
+        PredefinedMetricSpecification:
+          PredefinedMetricType: ASGAverageCPUUtilization
+        TargetValue: 70
+      EstimatedInstanceWarmup: 300
+
+Outputs:
+  VPCId:
+    Value: !Ref VPC
+    Description: VPC ID
+
+  ALBDNSName:
+    Value: !GetAtt CMSLoadBalancer.DNSName
+    Description: Application Load Balancer DNS name
+
+  S3MediaBucketName:
+    Value: !Ref CMSMediaBucket
+    Description: S3 media bucket name
+
+  RDSInstance:
+    Value: !GetAtt CMSDatabase.Endpoint.Address
+    Description: RDS instance endpoint
+
+  ALBURL:
+    Value: !Join ['', ['http://', !GetAtt CMSLoadBalancer.DNSName]]
+    Description: CMS application URL

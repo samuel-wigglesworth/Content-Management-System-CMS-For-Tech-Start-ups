@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}{{ page.title }}{% endblock %}
+{% block content %}
+  <article>
+    <h1>{{ page.title }}</h1>
+    <div class="meta">
+      <span>{{ page.created_at.strftime('%Y-%m-%d') }}</span>
+      <span>by {{ page.author.username }}</span>
+      <span>status: {{ page.status }}</span>
+    </div>
+    {% if featured_media %}
+      {% if featured_media.content_type and featured_media.content_type.startswith('video/') %}
+        <video src="{{ featured_media.s3_url }}" controls class="featured" style="max-width:100%;"></video>
+      {% else %}
+        <img src="{{ featured_media.s3_url }}" alt="{{ page.title }}" class="featured">
+      {% endif %}
+    {% endif %}
+    <div class="content">{{ page.content }}</div>
+    <a href="{{ url_for('list_pages') }}">Back to pages</a>
+  </article>
+{% endblock %}
